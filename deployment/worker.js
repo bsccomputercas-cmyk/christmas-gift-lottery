@@ -4,8 +4,6 @@ export default {
  async fetch(request,env){
   const url=new URL(request.url),path=url.pathname;
   if(path==="/api/results"&&request.method==="GET"){
-   // Repair stale assignment flags left behind if draw rows were cleared separately.
-   // Draw records remain the source of truth; this never deletes or changes a draw.
    await env.DB.prepare("UPDATE numbers SET is_assigned=CASE WHEN EXISTS (SELECT 1 FROM draws WHERE draws.number_id=numbers.id) THEN 1 ELSE 0 END").run();
    const results=await env.DB.prepare("SELECT p.full_name AS fullName,n.number_value AS number FROM draws d JOIN participants p ON p.id=d.participant_id JOIN numbers n ON n.id=d.number_id ORDER BY d.created_at ASC,d.id ASC").all();
    const counts=await env.DB.prepare("SELECT (SELECT COUNT(*) FROM draws) AS completed,(SELECT COUNT(*) FROM numbers) - (SELECT COUNT(*) FROM draws) AS remaining").first();
@@ -17,9 +15,9 @@ export default {
    if(!fullName)return json({error:"Your registered full name is required."},400);
    const participant=await env.DB.prepare("SELECT id FROM participants WHERE full_name=?").bind(fullName).first();
    if(!participant)return json({error:"You are not eligible. Your name must exactly match the registered list."},403);
+   const previous=await env.DB.prepare("SELECT 1 AS found FROM draws WHERE participant_id=? LIMIT 1").bind(participant.id).first();
+   if(previous)return json({error:"This name has already completed its draw. Each person can draw only once."},409);
    try{
-    // D1 batch runs these statements atomically. Each request inserts one currently
-    // unassigned number; the unique number_id constraint prevents duplicate allocation.
     const batch=await env.DB.batch([
      env.DB.prepare("INSERT INTO draws(participant_id,number_id) SELECT ?,id FROM numbers WHERE is_assigned=0 ORDER BY RANDOM() LIMIT 1 RETURNING number_id").bind(participant.id),
      env.DB.prepare("UPDATE numbers SET is_assigned=1 WHERE id=(SELECT number_id FROM draws ORDER BY id DESC LIMIT 1)")
@@ -29,7 +27,9 @@ export default {
     const result=await env.DB.prepare("SELECT number_value AS number FROM numbers WHERE id=?").bind(inserted.number_id).first();
     if(!result)return json({error:"Your draw could not be confirmed. Please refresh and check the results."},500);
     return json({alreadyDrawn:false,number:result.number});
-   }catch{return json({error:"Your draw could not be completed. Please try again."},409)}
+   }catch{
+    return json({error:"This name has already completed its draw, or no gift number is available. Each person can draw only once."},409);
+   }
   }
   return env.ASSETS.fetch(request);
  }

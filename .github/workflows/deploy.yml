@@ -38,6 +38,7 @@ jobs:
           mkdir -p database/migrations
           cp ../deployment/0001_schema.sql database/migrations/0001_schema.sql
           cp ../deployment/0002_repeated_draws.sql database/migrations/0002_repeated_draws.sql
+          cp ../deployment/0003_reset_and_one_draw.sql database/migrations/0003_reset_and_one_draw.sql
           cp ../deployment/seed.sql database/seed.sql
           python3 - <<'PY'
           from pathlib import Path
@@ -106,29 +107,30 @@ jobs:
           db=sqlite3.connect(":memory:")
           db.executescript(Path("database/migrations/0001_schema.sql").read_text())
           db.executescript(Path("database/seed.sql").read_text())
-          participants=db.execute("SELECT COUNT(*) FROM participants").fetchone()[0]
-          numbers=db.execute("SELECT COUNT(*) FROM numbers").fetchone()[0]
-          assert participants == 28, f"Expected 28 participants, found {participants}"
-          assert numbers == 28, f"Expected 28 unique numbers, found {numbers}"
+          assert db.execute("SELECT COUNT(*) FROM participants").fetchone()[0] == 28
+          assert db.execute("SELECT COUNT(*) FROM numbers").fetchone()[0] == 28
           pid=db.execute("SELECT id FROM participants LIMIT 1").fetchone()[0]
-          # Simulate an existing allocation before applying the upgrade migration.
-          db.execute("INSERT INTO draws(participant_id,number_id) SELECT ?,id FROM numbers WHERE is_assigned=0 ORDER BY RANDOM() LIMIT 1",(pid,))
-          db.execute("UPDATE numbers SET is_assigned=1 WHERE id=(SELECT number_id FROM draws ORDER BY id DESC LIMIT 1)")
+          db.execute("INSERT INTO draws(participant_id,number_id) SELECT ?,id FROM numbers LIMIT 1",(pid,))
+          db.execute("UPDATE numbers SET is_assigned=1")
           db.executescript(Path("database/migrations/0002_repeated_draws.sql").read_text())
-          # The same participant can now draw again, but only an unused number.
-          db.execute("INSERT INTO draws(participant_id,number_id) SELECT ?,id FROM numbers WHERE is_assigned=0 ORDER BY RANDOM() LIMIT 1",(pid,))
-          db.execute("UPDATE numbers SET is_assigned=1 WHERE id=(SELECT number_id FROM draws ORDER BY id DESC LIMIT 1)")
-          rows=db.execute("SELECT number_id FROM draws WHERE participant_id=? ORDER BY id",(pid,)).fetchall()
-          assert len(rows) == 2, f"Expected existing allocation plus one repeat draw, found {len(rows)}"
-          assert rows[0][0] != rows[1][0], "Repeated participant received the same number"
+          # Migration 0003 intentionally clears all old results and restores once-only draws.
+          db.executescript(Path("database/migrations/0003_reset_and_one_draw.sql").read_text())
+          assert db.execute("SELECT COUNT(*) FROM draws").fetchone()[0] == 0
+          assert db.execute("SELECT COUNT(*) FROM numbers WHERE is_assigned=1").fetchone()[0] == 0
+          assert db.execute("SELECT COUNT(*) FROM participants").fetchone()[0] == 28
+          assert db.execute("SELECT COUNT(*) FROM numbers").fetchone()[0] == 28
+          db.execute("INSERT INTO draws(participant_id,number_id) VALUES (?,1)",(pid,))
           try:
-              db.execute("INSERT INTO draws(participant_id,number_id) VALUES (?,?)",(pid,rows[0][0]))
-              raise AssertionError("Duplicate number allocation was accepted")
+              db.execute("INSERT INTO draws(participant_id,number_id) VALUES (?,2)",(pid,))
+              raise AssertionError("Second draw by same participant was accepted")
           except sqlite3.IntegrityError:
               pass
-          assigned=db.execute("SELECT COUNT(*) FROM numbers WHERE is_assigned=1").fetchone()[0]
-          assert assigned == 2, f"Expected two assigned numbers, found {assigned}"
-          print("PASS: existing draw preserved, 28 participants, 28 numbers, repeat draw, unique number allocation")
+          try:
+              db.execute("INSERT INTO draws(participant_id,number_id) VALUES (?,1)",(pid+1,))
+              raise AssertionError("Number already drawn was accepted")
+          except sqlite3.IntegrityError:
+              pass
+          print("PASS: 28 participants/numbers preserved, old results cleared, one draw per person, unique numbers")
           PY
 
       - name: Validate Cloudflare credentials

@@ -4,8 +4,11 @@ export default {
  async fetch(request,env){
   const url=new URL(request.url),path=url.pathname;
   if(path==="/api/results"&&request.method==="GET"){
+   // Repair stale assignment flags left behind if draw rows were cleared separately.
+   // Draw records remain the source of truth; this never deletes or changes a draw.
+   await env.DB.prepare("UPDATE numbers SET is_assigned=CASE WHEN EXISTS (SELECT 1 FROM draws WHERE draws.number_id=numbers.id) THEN 1 ELSE 0 END").run();
    const results=await env.DB.prepare("SELECT p.full_name AS fullName,n.number_value AS number FROM draws d JOIN participants p ON p.id=d.participant_id JOIN numbers n ON n.id=d.number_id ORDER BY d.created_at ASC,d.id ASC").all();
-   const counts=await env.DB.prepare("SELECT (SELECT COUNT(*) FROM draws) AS completed,(SELECT COUNT(*) FROM numbers WHERE is_assigned=0) AS remaining").first();
+   const counts=await env.DB.prepare("SELECT (SELECT COUNT(*) FROM draws) AS completed,(SELECT COUNT(*) FROM numbers) - (SELECT COUNT(*) FROM draws) AS remaining").first();
    return json({results:results.results||[],completed:counts.completed,remaining:counts.remaining});
   }
   if(path==="/api/draw"&&request.method==="POST"){

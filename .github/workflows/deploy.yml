@@ -47,6 +47,26 @@ jobs:
           PY
           node --check src/worker.js
           node --check public/app.js
+          python3 - <<'PY'
+          import sqlite3
+          from pathlib import Path
+          db=sqlite3.connect(":memory:")
+          db.executescript(Path("database/migrations/0001_schema.sql").read_text())
+          db.executescript(Path("database/seed.sql").read_text())
+          participants=db.execute("SELECT COUNT(*) FROM participants").fetchone()[0]
+          numbers=db.execute("SELECT COUNT(*) FROM numbers").fetchone()[0]
+          assert participants == 28, f"Expected 28 participants, found {participants}"
+          assert numbers == 28, f"Expected 28 unique numbers, found {numbers}"
+          pid=db.execute("SELECT id FROM participants LIMIT 1").fetchone()[0]
+          db.execute("INSERT INTO draws(participant_id,number_id) SELECT ?,id FROM numbers WHERE is_assigned=0 ORDER BY RANDOM() LIMIT 1",(pid,))
+          db.execute("UPDATE numbers SET is_assigned=1 WHERE id=(SELECT number_id FROM draws WHERE participant_id=?)",(pid,))
+          try:
+              db.execute("INSERT INTO draws(participant_id,number_id) SELECT ?,id FROM numbers WHERE is_assigned=0 LIMIT 1",(pid,))
+              raise AssertionError("Duplicate participant draw was accepted")
+          except sqlite3.IntegrityError:
+              pass
+          print("PASS: schema, 28 participants, 28 numbers, unique draw constraints")
+          PY
 
       - name: Validate Cloudflare credentials
         env:

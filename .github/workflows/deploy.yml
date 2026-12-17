@@ -100,11 +100,15 @@ jobs:
           assert participants == 28, f"Expected 28 participants, found {participants}"
           assert numbers == 28, f"Expected 28 unique numbers, found {numbers}"
           pid=db.execute("SELECT id FROM participants LIMIT 1").fetchone()[0]
-          for _ in range(2):
-              db.execute("INSERT INTO draws(participant_id,number_id) SELECT ?,id FROM numbers WHERE is_assigned=0 ORDER BY RANDOM() LIMIT 1",(pid,))
-              db.execute("UPDATE numbers SET is_assigned=1 WHERE id=(SELECT number_id FROM draws ORDER BY id DESC LIMIT 1)")
+          # Simulate an existing allocation before applying the upgrade migration.
+          db.execute("INSERT INTO draws(participant_id,number_id) SELECT ?,id FROM numbers WHERE is_assigned=0 ORDER BY RANDOM() LIMIT 1",(pid,))
+          db.execute("UPDATE numbers SET is_assigned=1 WHERE id=(SELECT number_id FROM draws ORDER BY id DESC LIMIT 1)")
+          db.executescript(Path("database/migrations/0002_repeated_draws.sql").read_text())
+          # The same participant can now draw again, but only an unused number.
+          db.execute("INSERT INTO draws(participant_id,number_id) SELECT ?,id FROM numbers WHERE is_assigned=0 ORDER BY RANDOM() LIMIT 1",(pid,))
+          db.execute("UPDATE numbers SET is_assigned=1 WHERE id=(SELECT number_id FROM draws ORDER BY id DESC LIMIT 1)")
           rows=db.execute("SELECT number_id FROM draws WHERE participant_id=? ORDER BY id",(pid,)).fetchall()
-          assert len(rows) == 2, f"Expected two draws for one participant, found {len(rows)}"
+          assert len(rows) == 2, f"Expected existing allocation plus one repeat draw, found {len(rows)}"
           assert rows[0][0] != rows[1][0], "Repeated participant received the same number"
           try:
               db.execute("INSERT INTO draws(participant_id,number_id) VALUES (?,?)",(pid,rows[0][0]))
@@ -113,7 +117,7 @@ jobs:
               pass
           assigned=db.execute("SELECT COUNT(*) FROM numbers WHERE is_assigned=1").fetchone()[0]
           assert assigned == 2, f"Expected two assigned numbers, found {assigned}"
-          print("PASS: schema, 28 participants, 28 numbers, repeated participant draws, unique number allocation")
+          print("PASS: existing draw preserved, 28 participants, 28 numbers, repeat draw, unique number allocation")
           PY
 
       - name: Validate Cloudflare credentials

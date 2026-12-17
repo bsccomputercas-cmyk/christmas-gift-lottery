@@ -39,6 +39,7 @@ jobs:
           cp ../deployment/0001_schema.sql database/migrations/0001_schema.sql
           cp ../deployment/0002_repeated_draws.sql database/migrations/0002_repeated_draws.sql
           cp ../deployment/0003_reset_and_one_draw.sql database/migrations/0003_reset_and_one_draw.sql
+          cp ../deployment/0004_original_numbers.sql database/migrations/0004_original_numbers.sql
           cp ../deployment/seed.sql database/seed.sql
           python3 - <<'PY'
           from pathlib import Path
@@ -115,10 +116,33 @@ jobs:
           db.executescript(Path("database/migrations/0002_repeated_draws.sql").read_text())
           # Migration 0003 intentionally clears all old results and restores once-only draws.
           db.executescript(Path("database/migrations/0003_reset_and_one_draw.sql").read_text())
+          db.executescript(Path("database/migrations/0004_original_numbers.sql").read_text())
           assert db.execute("SELECT COUNT(*) FROM draws").fetchone()[0] == 0
           assert db.execute("SELECT COUNT(*) FROM numbers WHERE is_assigned=1").fetchone()[0] == 0
           assert db.execute("SELECT COUNT(*) FROM participants").fetchone()[0] == 28
           assert db.execute("SELECT COUNT(*) FROM numbers").fetchone()[0] == 28
+          assert db.execute("SELECT COUNT(*) FROM participants WHERE original_number IS NOT NULL").fetchone()[0] == 28
+          assert db.execute("SELECT original_number FROM participants WHERE full_name='Jubith lal'").fetchone()[0] == '13'
+          # Simulate all 28 draws with the own-number and final-draw safeguards.
+          for _ in range(28):
+              person=db.execute("SELECT id,original_number FROM participants p WHERE NOT EXISTS (SELECT 1 FROM draws d WHERE d.participant_id=p.id) ORDER BY id LIMIT 1").fetchone()
+              remaining=db.execute("SELECT COUNT(*) FROM participants p WHERE NOT EXISTS (SELECT 1 FROM draws d WHERE d.participant_id=p.id)").fetchone()[0]
+              guard=""
+              args=[person[1]]
+              if remaining==2:
+                  other=db.execute("SELECT original_number FROM participants p WHERE p.id<>? AND NOT EXISTS (SELECT 1 FROM draws d WHERE d.participant_id=p.id)",(person[0],)).fetchone()
+                  guard=" AND n.number_value<>?"
+                  args.append(other[0])
+              candidate=db.execute("SELECT n.id,n.number_value FROM numbers n WHERE n.is_assigned=0 AND n.number_value<>? AND NOT EXISTS (SELECT 1 FROM draws d WHERE d.number_id=n.id)"+guard+" ORDER BY RANDOM() LIMIT 1",args).fetchone()
+              assert candidate is not None, "No valid number available during full draw simulation"
+              assert candidate[1] != person[1], "Participant received own original number"
+              db.execute("INSERT INTO draws(participant_id,number_id) VALUES (?,?)",(person[0],candidate[0]))
+              db.execute("UPDATE numbers SET is_assigned=1 WHERE id=?",(candidate[0],))
+          assert db.execute("SELECT COUNT(*) FROM draws").fetchone()[0] == 28
+          assert db.execute("SELECT COUNT(DISTINCT number_id) FROM draws").fetchone()[0] == 28
+          assert db.execute("SELECT COUNT(*) FROM draws d JOIN participants p ON p.id=d.participant_id JOIN numbers n ON n.id=d.number_id WHERE n.number_value=p.original_number").fetchone()[0] == 0
+          db.execute("DELETE FROM draws")
+          db.execute("UPDATE numbers SET is_assigned=0")
           db.execute("INSERT INTO draws(participant_id,number_id) VALUES (?,1)",(pid,))
           try:
               db.execute("INSERT INTO draws(participant_id,number_id) VALUES (?,2)",(pid,))
@@ -130,7 +154,7 @@ jobs:
               raise AssertionError("Number already drawn was accepted")
           except sqlite3.IntegrityError:
               pass
-          print("PASS: 28 participants/numbers preserved, old results cleared, one draw per person, unique numbers")
+          print("PASS: original numbers mapped; all 28 simulated draws avoid own number; draws unique")
           PY
 
       - name: Validate Cloudflare credentials

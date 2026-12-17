@@ -35,15 +35,6 @@ export default {
     const result=await env.DB.prepare("SELECT number_value AS number FROM numbers WHERE id=?").bind(inserted.number_id).first();
     if(!result)return json({error:"Your draw could not be confirmed. Please refresh and check the results."},500);
     return json({alreadyDrawn:false,number:result.number});
-    const batch=await env.DB.batch([
-     env.DB.prepare("INSERT INTO draws(participant_id,number_id) SELECT ?,n.id FROM numbers n WHERE n.is_assigned=0 AND n.number_value<>? AND NOT EXISTS (SELECT 1 FROM draws d WHERE d.number_id=n.id) ORDER BY RANDOM() LIMIT 1 RETURNING number_id").bind(participant.id,participant.originalNumber),
-     env.DB.prepare("UPDATE numbers SET is_assigned=1 WHERE id IN (SELECT number_id FROM draws)")
-    ]);
-    const inserted=batch?.[0]?.results?.[0];
-    if(!inserted)return json({error:"No valid gift number remains for this draw."},409);
-    const result=await env.DB.prepare("SELECT number_value AS number FROM numbers WHERE id=?").bind(inserted.number_id).first();
-    if(!result)return json({error:"Your draw could not be confirmed. Please refresh and check the results."},500);
-    return json({alreadyDrawn:false,number:result.number});
    }catch{
     return json({error:"This name has already completed its draw, or no valid gift number is available. Each person can draw only once."},409);
    }

@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - "christmas-gift-lottery-starter-updated.zip"
+      - "deployment/**"
       - ".github/workflows/deploy.yml"
   workflow_dispatch:
 
@@ -22,51 +23,78 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
 
-      - name: Verify project archive
+      - name: Verify and extract application archive
         run: |
           test -s christmas-gift-lottery-starter-updated.zip
           unzip -t christmas-gift-lottery-starter-updated.zip
-
-      - name: Extract application
-        run: |
           unzip -o christmas-gift-lottery-starter-updated.zip -d .
           test -f christmas-gift-lottery/wrangler.toml
-          test -f christmas-gift-lottery/src/worker.js
           test -f christmas-gift-lottery/public/index.html
 
-      - name: Run source syntax checks
+      - name: Apply maintained application and database files
         working-directory: christmas-gift-lottery
         run: |
+          cp ../deployment/worker.js src/worker.js
+          mkdir -p database/migrations
+          cp ../deployment/0001_schema.sql database/migrations/0001_schema.sql
+          cp ../deployment/seed.sql database/seed.sql
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("wrangler.toml")
+          s=p.read_text()
+          s=s.replace('migrations_dir = "database"', 'migrations_dir = "database/migrations"')
+          p.write_text(s)
+          PY
           node --check src/worker.js
           node --check public/app.js
-          echo "=== wrangler.toml ==="
-          cat wrangler.toml
-          echo "=== participants-import.json ==="
-          cat participants-import.json
-          echo "=== database/schema.sql ==="
-          cat database/schema.sql
-          echo "=== src/worker.js ==="
-          cat src/worker.js
-          echo "=== public/app.js ==="
-          cat public/app.js
-          echo "=== public/index.html ==="
-          cat public/index.html
 
-      - name: Validate Cloudflare deployment credentials
+      - name: Validate Cloudflare credentials
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
-          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
-            echo "::error::Missing CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID repository secret."
-            echo "Add both secrets in Settings > Secrets and variables > Actions, then rerun this workflow."
-            exit 1
-          fi
+          test -n "$CLOUDFLARE_API_TOKEN" || { echo "::error::Add CLOUDFLARE_API_TOKEN in repository Actions secrets."; exit 1; }
+          test -n "$CLOUDFLARE_ACCOUNT_ID" || { echo "::error::Add CLOUDFLARE_ACCOUNT_ID in repository Actions secrets."; exit 1; }
 
       - name: Install Wrangler
         run: npm install --global wrangler@4
 
-      - name: Deploy Worker and configured resources
+      - name: Create or locate D1 database and configure binding
+        working-directory: christmas-gift-lottery
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          API="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/d1/database"
+          LIST=$(curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$API")
+          DB_ID=$(printf '%s' "$LIST" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(next((x["uuid"] for x in d.get("result",[]) if x.get("name")=="christmas-gift-lottery-db"),""))')
+          if [ -z "$DB_ID" ]; then
+            CREATED=$(curl -fsS -X POST "$API" -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" -H "Content-Type: application/json" --data '{"name":"christmas-gift-lottery-db"}')
+            DB_ID=$(printf '%s' "$CREATED" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("result",{}).get("uuid",""))')
+          fi
+          test -n "$DB_ID" || { echo "::error::Could not create or locate the Cloudflare D1 database."; exit 1; }
+          export DB_ID
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          p=Path("wrangler.toml")
+          s=p.read_text().replace("REPLACE_WITH_NEW_D1_DATABASE_ID",os.environ["DB_ID"])
+          if "REPLACE_WITH_NEW_D1_DATABASE_ID" in s:
+              raise SystemExit("D1 database ID placeholder was not replaced")
+          p.write_text(s)
+          PY
+
+      - name: Apply database schema and initialize participants
+        working-directory: christmas-gift-lottery
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          wrangler d1 migrations apply christmas-gift-lottery-db --remote
+          wrangler d1 execute christmas-gift-lottery-db --remote --file=database/seed.sql
+
+      - name: Deploy Worker and website
         working-directory: christmas-gift-lottery
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

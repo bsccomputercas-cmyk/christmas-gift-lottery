@@ -1,0 +1,56 @@
+name: Deploy Christmas Gift Lottery
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "christmas-gift-lottery-starter-updated.zip"
+      - ".github/workflows/deploy.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: christmas-gift-lottery-deploy
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Verify project archive
+        run: |
+          test -s christmas-gift-lottery-starter-updated.zip
+          unzip -t christmas-gift-lottery-starter-updated.zip
+
+      - name: Extract application
+        run: |
+          unzip -o christmas-gift-lottery-starter-updated.zip -d .
+          test -f christmas-gift-lottery/wrangler.toml
+          test -f christmas-gift-lottery/src/worker.js
+          test -f christmas-gift-lottery/public/index.html
+
+      - name: Validate Cloudflare deployment credentials
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::error::Missing CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID repository secret."
+            echo "Add both secrets in Settings > Secrets and variables > Actions, then rerun this workflow."
+            exit 1
+          fi
+
+      - name: Install Wrangler
+        run: npm install --global wrangler@4
+
+      - name: Deploy Worker and configured resources
+        working-directory: christmas-gift-lottery
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: wrangler deploy

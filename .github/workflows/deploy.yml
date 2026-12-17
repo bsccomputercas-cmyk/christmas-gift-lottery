@@ -41,6 +41,8 @@ jobs:
           node --check public/app.js
           echo "=== wrangler.toml ==="
           cat wrangler.toml
+          echo "=== participants-import.json ==="
+          cat participants-import.json
           echo "=== database/schema.sql ==="
           cat database/schema.sql
           echo "=== src/worker.js ==="

@@ -97,7 +97,7 @@ jobs:
           """
               if "</body>" not in html:
                   raise SystemExit("Could not find closing body tag for creator credit")
-              html=html.replace("</body>",footer+"\\n</body>",1)
+              html=html.replace("</body>",footer+"\n</body>",1)
           p.write_text(html)
           PY
           node --check src/worker.js

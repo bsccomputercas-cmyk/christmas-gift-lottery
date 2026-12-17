@@ -131,8 +131,10 @@ jobs:
               args=[person[1]]
               if remaining==2:
                   other=db.execute("SELECT original_number FROM participants p WHERE p.id<>? AND NOT EXISTS (SELECT 1 FROM draws d WHERE d.participant_id=p.id)",(person[0],)).fetchone()
-                  guard=" AND n.number_value<>?"
-                  args.append(other[0])
+                  available=[r[0] for r in db.execute("SELECT number_value FROM numbers WHERE is_assigned=0")]
+                  if person[1] not in available and other[0] in available:
+                      guard=" AND n.number_value=?"
+                      args.append(other[0])
               candidate=db.execute("SELECT n.id,n.number_value FROM numbers n WHERE n.is_assigned=0 AND n.number_value<>? AND NOT EXISTS (SELECT 1 FROM draws d WHERE d.number_id=n.id)"+guard+" ORDER BY RANDOM() LIMIT 1",args).fetchone()
               assert candidate is not None, "No valid number available during full draw simulation"
               assert candidate[1] != person[1], "Participant received own original number"

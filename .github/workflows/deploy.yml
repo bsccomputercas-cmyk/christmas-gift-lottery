@@ -53,13 +53,13 @@ jobs:
           if "creator-welcome-overlay" not in html:
               modal = '''
           <style>
-          #creator-welcome-overlay{position:fixed;inset:0;z-index:99999;display:flex;align-items:center;justify-content:center;padding:24px;background:rgba(8,15,30,.82);backdrop-filter:blur(7px)}
-          #creator-welcome-overlay .creator-welcome-card{width:min(100%,420px);padding:38px 28px;text-align:center;color:#fff;background:linear-gradient(145deg,#172554,#111827 65%,#3f1d2e);border:1px solid rgba(255,255,255,.2);border-radius:24px;box-shadow:0 24px 80px rgba(0,0,0,.45)}
+          #creator-welcome-overlay{position:fixed;inset:0;z-index:99999;display:flex;align-items:center;justify-content:center;padding:24px;background:rgba(8,15,30,.48);backdrop-filter:blur(3px)}
+          #creator-welcome-overlay .creator-welcome-card{width:min(100%,420px);padding:38px 28px;text-align:center;color:#35483e;background:linear-gradient(145deg,#f2f5ed,#e9efe5 65%,#e5ece3);border:1px solid rgba(70,95,77,.12);border-radius:24px;box-shadow:0 12px 36px rgba(0,0,0,.16)}
           #creator-welcome-overlay .creator-welcome-sparkle{font-size:38px;margin-bottom:12px}
           #creator-welcome-overlay h2{margin:0 0 12px;font-size:clamp(25px,6vw,32px);line-height:1.2}
-          #creator-welcome-overlay p{margin:0 0 26px;color:#e5e7eb;font-size:16px}
-          #creator-welcome-overlay strong{color:#fbbf24}
-          #creator-welcome-continue{width:100%;padding:14px 22px;border:0;border-radius:999px;background:linear-gradient(90deg,#fbbf24,#f59e0b);color:#1f2937;font-size:16px;font-weight:700;cursor:pointer}
+          #creator-welcome-overlay p{margin:0 0 26px;color:#66766c;font-size:16px}
+          #creator-welcome-overlay strong{color:#7b927f}
+          #creator-welcome-continue{width:100%;padding:14px 22px;border:0;border-radius:999px;background:#dce7dc;color:#34483b;font-size:16px;font-weight:700;cursor:pointer}
           #creator-welcome-continue:focus-visible{outline:3px solid white;outline-offset:4px}
           </style>
           <div id="creator-welcome-overlay" role="dialog" aria-modal="true" aria-labelledby="creator-welcome-title">
@@ -85,7 +85,18 @@ jobs:
               if "</body>" not in html:
                   raise SystemExit("Could not find closing body tag in public/index.html")
               html=html.replace("</body>",modal+"\n</body>",1)
-              p.write_text(html)
+          # Add a quiet creator credit at the very bottom of the page.
+          if "creator-credit-footer" not in html:
+              footer = """
+          <style>
+          #creator-credit-footer{padding:18px 16px 24px;text-align:center;color:#a9b9ae;font-size:13px;letter-spacing:.02em;opacity:.82}
+          </style>
+          <footer id="creator-credit-footer">Created by Jubith Lal</footer>
+          """
+              if "</body>" not in html:
+                  raise SystemExit("Could not find closing body tag for creator credit")
+              html=html.replace("</body>",footer+"\\n</body>",1)
+          p.write_text(html)
           PY
           node --check src/worker.js
           node --check public/app.js

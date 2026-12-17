@@ -14,17 +14,19 @@ export default {
    if(!fullName)return json({error:"Your registered full name is required."},400);
    const participant=await env.DB.prepare("SELECT id FROM participants WHERE full_name=?").bind(fullName).first();
    if(!participant)return json({error:"You are not eligible. Your name must exactly match the registered list."},403);
-   const previous=await env.DB.prepare("SELECT n.number_value AS number FROM draws d JOIN numbers n ON n.id=d.number_id WHERE d.participant_id=?").bind(participant.id).first();
-   if(previous)return json({alreadyDrawn:true,number:previous.number});
    try{
-    await env.DB.batch([
-     env.DB.prepare("INSERT INTO draws(participant_id,number_id) SELECT ?,id FROM numbers WHERE is_assigned=0 ORDER BY RANDOM() LIMIT 1").bind(participant.id),
-     env.DB.prepare("UPDATE numbers SET is_assigned=1 WHERE id=(SELECT number_id FROM draws WHERE participant_id=?)").bind(participant.id)
+    // D1 batch runs these statements atomically. Each request inserts one currently
+    // unassigned number; the unique number_id constraint prevents duplicate allocation.
+    const batch=await env.DB.batch([
+     env.DB.prepare("INSERT INTO draws(participant_id,number_id) SELECT ?,id FROM numbers WHERE is_assigned=0 ORDER BY RANDOM() LIMIT 1 RETURNING number_id").bind(participant.id),
+     env.DB.prepare("UPDATE numbers SET is_assigned=1 WHERE id=(SELECT number_id FROM draws ORDER BY id DESC LIMIT 1)")
     ]);
+    const inserted=batch?.[0]?.results?.[0];
+    if(!inserted)return json({error:"All gift numbers have been drawn."},409);
+    const result=await env.DB.prepare("SELECT number_value AS number FROM numbers WHERE id=?").bind(inserted.number_id).first();
+    if(!result)return json({error:"Your draw could not be confirmed. Please refresh and check the results."},500);
+    return json({alreadyDrawn:false,number:result.number});
    }catch{return json({error:"Your draw could not be completed. Please try again."},409)}
-   const result=await env.DB.prepare("SELECT n.number_value AS number FROM draws d JOIN numbers n ON n.id=d.number_id WHERE d.participant_id=?").bind(participant.id).first();
-   if(!result)return json({error:"All gift numbers have been drawn."},409);
-   return json({alreadyDrawn:false,number:result.number});
   }
   return env.ASSETS.fetch(request);
  }

@@ -37,6 +37,7 @@ jobs:
           cp ../deployment/worker.js src/worker.js
           mkdir -p database/migrations
           cp ../deployment/0001_schema.sql database/migrations/0001_schema.sql
+          cp ../deployment/0002_repeated_draws.sql database/migrations/0002_repeated_draws.sql
           cp ../deployment/seed.sql database/seed.sql
           python3 - <<'PY'
           from pathlib import Path
@@ -99,14 +100,20 @@ jobs:
           assert participants == 28, f"Expected 28 participants, found {participants}"
           assert numbers == 28, f"Expected 28 unique numbers, found {numbers}"
           pid=db.execute("SELECT id FROM participants LIMIT 1").fetchone()[0]
-          db.execute("INSERT INTO draws(participant_id,number_id) SELECT ?,id FROM numbers WHERE is_assigned=0 ORDER BY RANDOM() LIMIT 1",(pid,))
-          db.execute("UPDATE numbers SET is_assigned=1 WHERE id=(SELECT number_id FROM draws WHERE participant_id=?)",(pid,))
+          for _ in range(2):
+              db.execute("INSERT INTO draws(participant_id,number_id) SELECT ?,id FROM numbers WHERE is_assigned=0 ORDER BY RANDOM() LIMIT 1",(pid,))
+              db.execute("UPDATE numbers SET is_assigned=1 WHERE id=(SELECT number_id FROM draws ORDER BY id DESC LIMIT 1)")
+          rows=db.execute("SELECT number_id FROM draws WHERE participant_id=? ORDER BY id",(pid,)).fetchall()
+          assert len(rows) == 2, f"Expected two draws for one participant, found {len(rows)}"
+          assert rows[0][0] != rows[1][0], "Repeated participant received the same number"
           try:
-              db.execute("INSERT INTO draws(participant_id,number_id) SELECT ?,id FROM numbers WHERE is_assigned=0 LIMIT 1",(pid,))
-              raise AssertionError("Duplicate participant draw was accepted")
+              db.execute("INSERT INTO draws(participant_id,number_id) VALUES (?,?)",(pid,rows[0][0]))
+              raise AssertionError("Duplicate number allocation was accepted")
           except sqlite3.IntegrityError:
               pass
-          print("PASS: schema, 28 participants, 28 numbers, unique draw constraints")
+          assigned=db.execute("SELECT COUNT(*) FROM numbers WHERE is_assigned=1").fetchone()[0]
+          assert assigned == 2, f"Expected two assigned numbers, found {assigned}"
+          print("PASS: schema, 28 participants, 28 numbers, repeated participant draws, unique number allocation")
           PY
 
       - name: Validate Cloudflare credentials

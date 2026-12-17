@@ -19,19 +19,22 @@ export default {
    if(previous)return json({error:"This name has already completed its draw. Each person can draw only once."},409);
    try{
     const remaining=await env.DB.prepare("SELECT COUNT(*) AS total FROM participants p WHERE NOT EXISTS (SELECT 1 FROM draws d WHERE d.participant_id=p.id)").first();
-    let finalGuard="";
+    let finalCondition="";
+    let finalValue=null;
     if(remaining.total===2){
      const other=await env.DB.prepare("SELECT original_number FROM participants p WHERE p.id<>? AND NOT EXISTS (SELECT 1 FROM draws d WHERE d.participant_id=p.id) LIMIT 1").bind(participant.id).first();
-     if(other?.original_number) finalGuard=" AND number_value<>?";
-     const stmt=env.DB.prepare("INSERT INTO draws(participant_id,number_id) SELECT ?,n.id FROM numbers n WHERE n.is_assigned=0 AND n.number_value<>? AND NOT EXISTS (SELECT 1 FROM draws d WHERE d.number_id=n.id)"+finalGuard+" ORDER BY RANDOM() LIMIT 1 RETURNING number_id");
-     const insert=finalGuard?stmt.bind(participant.id,participant.originalNumber,other.original_number):stmt.bind(participant.id,participant.originalNumber);
-     const batch=await env.DB.batch([insert,env.DB.prepare("UPDATE numbers SET is_assigned=1 WHERE id IN (SELECT number_id FROM draws)")]);
-     const inserted=batch?.[0]?.results?.[0];
-     if(!inserted)return json({error:"No valid gift number remains for this draw. Please contact the organizer."},409);
-     const result=await env.DB.prepare("SELECT number_value AS number FROM numbers WHERE id=?").bind(inserted.number_id).first();
-     if(!result)return json({error:"Your draw could not be confirmed. Please refresh and check the results."},500);
-     return json({alreadyDrawn:false,number:result.number});
+     const ownAvailable=await env.DB.prepare("SELECT 1 AS found FROM numbers n WHERE n.number_value=? AND n.is_assigned=0 AND NOT EXISTS (SELECT 1 FROM draws d WHERE d.number_id=n.id) LIMIT 1").bind(participant.originalNumber).first();
+     const otherAvailable=other?.original_number?await env.DB.prepare("SELECT 1 AS found FROM numbers n WHERE n.number_value=? AND n.is_assigned=0 AND NOT EXISTS (SELECT 1 FROM draws d WHERE d.number_id=n.id) LIMIT 1").bind(other.original_number).first():null;
+     if(!ownAvailable&&otherAvailable){finalCondition=" AND n.number_value=?";finalValue=other.original_number;}
     }
+    const insert=env.DB.prepare("INSERT INTO draws(participant_id,number_id) SELECT ?,n.id FROM numbers n WHERE n.is_assigned=0 AND n.number_value<>? AND NOT EXISTS (SELECT 1 FROM draws d WHERE d.number_id=n.id)"+finalCondition+" ORDER BY RANDOM() LIMIT 1 RETURNING number_id");
+    const insertStatement=finalCondition?insert.bind(participant.id,participant.originalNumber,finalValue):insert.bind(participant.id,participant.originalNumber);
+    const batch=await env.DB.batch([insertStatement,env.DB.prepare("UPDATE numbers SET is_assigned=1 WHERE id IN (SELECT number_id FROM draws)")]);
+    const inserted=batch?.[0]?.results?.[0];
+    if(!inserted)return json({error:"No valid gift number remains for this draw. Please contact the organizer."},409);
+    const result=await env.DB.prepare("SELECT number_value AS number FROM numbers WHERE id=?").bind(inserted.number_id).first();
+    if(!result)return json({error:"Your draw could not be confirmed. Please refresh and check the results."},500);
+    return json({alreadyDrawn:false,number:result.number});
     const batch=await env.DB.batch([
      env.DB.prepare("INSERT INTO draws(participant_id,number_id) SELECT ?,n.id FROM numbers n WHERE n.is_assigned=0 AND n.number_value<>? AND NOT EXISTS (SELECT 1 FROM draws d WHERE d.number_id=n.id) ORDER BY RANDOM() LIMIT 1 RETURNING number_id").bind(participant.id,participant.originalNumber),
      env.DB.prepare("UPDATE numbers SET is_assigned=1 WHERE id IN (SELECT number_id FROM draws)")

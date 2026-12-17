@@ -83,7 +83,7 @@ jobs:
           '''
               if "</body>" not in html:
                   raise SystemExit("Could not find closing body tag in public/index.html")
-              html=html.replace("</body>",modal+"\\n</body>",1)
+              html=html.replace("</body>",modal+"\n</body>",1)
               p.write_text(html)
           PY
           node --check src/worker.js

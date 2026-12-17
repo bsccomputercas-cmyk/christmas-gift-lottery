@@ -1,0 +1,17 @@
+PRAGMA foreign_keys = ON;
+CREATE TABLE IF NOT EXISTS participants (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ full_name TEXT NOT NULL UNIQUE
+);
+CREATE TABLE IF NOT EXISTS numbers (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ number_value TEXT NOT NULL UNIQUE,
+ is_assigned INTEGER NOT NULL DEFAULT 0 CHECK(is_assigned IN (0,1))
+);
+CREATE TABLE IF NOT EXISTS draws (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ participant_id INTEGER NOT NULL UNIQUE REFERENCES participants(id),
+ number_id INTEGER NOT NULL UNIQUE REFERENCES numbers(id),
+ created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_draws_created_at ON draws(created_at);
